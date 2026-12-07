@@ -175,6 +175,18 @@ input.r{width:46px;height:38px;text-align:center;font-weight:700;padding:0 2px}
   display:flex;gap:12px;align-items:center;justify-content:space-between;box-shadow:0 8px 30px rgba(0,0,0,.5);font-size:14px}
 #toastAct{color:var(--teal);font-weight:700;flex-shrink:0}
 #workoutActions{margin-top:6px;display:flex;flex-direction:column;gap:8px}
+.ex-sub{display:flex;gap:6px;align-items:center;margin-top:7px;flex-wrap:wrap}
+.chip.unit-kg{color:var(--orange);border-color:var(--orange-deep)}
+.ex-swapped{color:var(--faint);font-size:12px;margin-top:4px}
+.sw-list{max-height:52vh;overflow-y:auto;margin-top:8px;-webkit-overflow-scrolling:touch}
+.sw-h{font-size:11.5px;color:var(--faint);text-transform:uppercase;letter-spacing:.5px;margin:12px 0 6px}
+.sw-opt{display:flex;justify-content:space-between;align-items:center;gap:10px;width:100%;text-align:left;background:var(--card2);border:1px solid var(--line);border-radius:11px;padding:10px 12px;margin-bottom:6px}
+.sw-opt:active{border-color:var(--teal)}
+.sw-opt .sw-tag{font-size:11px;color:var(--faint);white-space:nowrap}
+.sw-opt .sw-last{font-size:11.5px;color:var(--orange)}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.seg button{padding:8px 14px;font-weight:700;color:var(--dim);background:var(--card2)}
+.seg button.on{background:var(--teal);color:#06231f}
 </style>
 </head>
 <body>
@@ -249,7 +261,11 @@ rest: 180
 - 4x8 @ 95      → 4 sets of 8 reps at 95 lb
 ## Lat Pulldown
 - 10 x 100      → one set: reps x weight
-- 10 x 100</pre>
+- 10 x 100
+## NewTech Pec Fly
+- 3x12 @ 30 kg  → kg machine (default is lb)
+
+JSON: add "unit": "kg" to an exercise for kg machines.</pre>
     </details>
     <p class="note">Tip: ask Claude for a workout in this JSON format, then paste it here. Sample weights are placeholders — set them to your working loads. Your data lives in this browser; use Export (History tab) for backups. Importing a backup file restores history.</p>
   </section>
@@ -304,6 +320,7 @@ function jsonWorkout(o){
     if(!raw||!raw.name)throw new Error('Every exercise needs a "name"');
     const rest=raw.rest!=null?raw.rest:raw.restSeconds;
     const ex={name:String(raw.name),rest:Math.max(0,Math.round(numOr(rest,120))),sets:[]};
+    if(raw.unit||raw.u)ex.u=normUnit(raw.unit||raw.u);
     const sets=raw.sets;
     if(typeof sets==='number'){
       const n=Math.max(1,Math.round(sets));
@@ -328,12 +345,15 @@ function mdWorkout(text){
     if(m=line.match(/^#{2,}\s*(.+)$/)){ex={name:m[1].trim(),rest:120,sets:[]};w.exercises.push(ex);continue}
     if(m=line.match(/^\*\*(.+?)\*\*$/)){ex={name:m[1].trim(),rest:120,sets:[]};w.exercises.push(ex);continue}
     if(m=line.match(/^rest:?\s*(\d+)\s*(?:s|sec|seconds)?$/i)){if(ex)ex.rest=Number(m[1]);continue}
-    if(m=line.match(/^[-*]?\s*(\d+)\s*[x×]\s*(\d+)\s*@\s*([\d.]+)\s*(?:lb|lbs)?\s*$/i)){
+    if(m=line.match(/^unit:?\s*(kg|kgs|lb|lbs)\s*$/i)){if(ex)ex.u=normUnit(m[1]);continue}
+    if(m=line.match(/^[-*]?\s*(\d+)\s*[x×]\s*(\d+)\s*@\s*([\d.]+)\s*(lb|lbs|kg|kgs)?\s*$/i)){
       if(!ex)throw new Error('Set line found before any "## Exercise" heading');
+      if(m[4]&&normUnit(m[4])==='kg')ex.u='kg';
       const n=Number(m[1]),r=Number(m[2]),wt=roundQ(m[3]);
       for(let i=0;i<n;i++)ex.sets.push({r:r,w:wt,done:false});continue}
-    if(m=line.match(/^[-*]?\s*(\d+)\s*[x×]\s*([\d.]+)\s*(?:lb|lbs)?\s*$/i)){
+    if(m=line.match(/^[-*]?\s*(\d+)\s*[x×]\s*([\d.]+)\s*(lb|lbs|kg|kgs)?\s*$/i)){
       if(!ex)throw new Error('Set line found before any "## Exercise" heading');
+      if(m[3]&&normUnit(m[3])==='kg')ex.u='kg';
       ex.sets.push({r:Number(m[1]),w:roundQ(m[2]),done:false});continue}
     if(m=line.match(/^[-*]?\s*(\d+)\s*reps?\s*(?:@\s*([\d.]+))?\s*$/i)){
       if(!ex)throw new Error('Set line found before any "## Exercise" heading');
@@ -358,12 +378,101 @@ function parseAny(text){
   }
   return{kind:'workout',workout:mdWorkout(t)};
 }
+/* ---- units: everything defaults to lb; a machine can be flagged kg ---- */
+const KG_LB=2.20462;
+function normUnit(u){return String(u||'').toLowerCase().startsWith('kg')?'kg':'lb'}
+function toLb(w,u){w=Number(w)||0;return normUnit(u)==='kg'?w*KG_LB:w}
+function convW(w,from,to){
+  from=normUnit(from);to=normUnit(to);w=Number(w)||0;
+  if(from===to)return roundQ(w);
+  return roundQ(to==='kg'?w/KG_LB:w*KG_LB);
+}
+/* ---- swap catalog: what else in the gym hits the same thing ----
+   m = machine, f = free weight / cable / bodyweight. `re` matches an exercise name. */
+const SWAPS=[
+ {id:'fly',label:'Chest fly',re:/pec ?(deck|tech|fly)|chest fly|\bfly\b|crossover/,
+  m:['M Torture Pec Deck','NewTech Pec Fly','Hammer Strength Pec Fly','Panatta Pec Deck','Hammer Select Fly/Rear Delt'],
+  f:['DB Flat Bench Fly','DB Incline Bench Fly','Cable Crossover (mid height)','Cable Fly (low to high)','Single-Arm Cable Fly']},
+ {id:'press_flat',label:'Chest press',re:/^(?!.*incline).*(chest press|bench press|flat press|push-?up)/,
+  m:['NewTech Seated Chest Press (Rotary)','NewTech Seated Flat Chest Press','NewTech Wide Chest Press','Watson ISO Standing Chest Press'],
+  f:['DB Flat Bench Press','Barbell Bench Press','Smith Machine Bench Press','Push-Up']},
+ {id:'press_incline',label:'Incline press',re:/incline (bench )?press|incline chest/,
+  m:['Panatta Super Incline Bench Press','NewTech Incline Chest Press'],
+  f:['DB Incline Bench Press','Barbell Incline Bench Press','Smith Machine Incline Press','Cable Fly (low to high)']},
+ {id:'row',label:'Row',re:/\brow\b/,
+  m:['Watson Chest-Supported T-Bar Row','Panatta Super Low Row','Panatta Super High Row','NewTech Torture Seated Row (Rotary)'],
+  f:['Seated Cable Row','Chest-Supported DB Row (incline bench)','One-Arm DB Row','Barbell Row']},
+ {id:'vpull',label:'Vertical pull',re:/pull ?down|pull-?up|chin-?up|high row/,
+  m:['NewTech Vertical Pull Down','Assisted Pull-Up','Panatta Super High Row'],
+  f:['Cable Lat Pulldown (neutral grip)','Single-Arm Cable Pulldown','Pull-Up','Straight-Arm Cable Pulldown']},
+ {id:'ohp',label:'Shoulder press',re:/shoulder press|overhead press|\bohp\b|military/,
+  m:['Hammer MTS Shoulder Press'],
+  f:['Seated DB Shoulder Press','Standing Barbell Overhead Press','Smith Machine Shoulder Press']},
+ {id:'lateral',label:'Lateral raise',re:/lateral raise/,
+  m:['NewTech Standing Lateral Raise','Seated Lateral Raise'],
+  f:['DB Lateral Raise','Cable Lateral Raise (per arm, cable behind body)','Lean-Away DB Lateral Raise']},
+ {id:'rear',label:'Rear delt',re:/rear delt|reverse fly|face pull/,
+  m:['Hammer Select Fly/Rear Delt','Rear Delt Raise (Bentover machine)','M Torture Pec Deck (reverse / rear delt)'],
+  f:['Cable Face Pull','DB Rear Delt Fly (chest on incline)','Cable Reverse Fly']},
+ {id:'tri',label:'Triceps',re:/tricep|french press|pushdown|skull|dip/,
+  m:['M Torture Tricep','Panatta Fit Evo Tricep Machine','Panatta One French Press','Panatta French Press'],
+  f:['Cable Tricep Pushdown','Overhead Cable Tricep Extension','DB Skull Crusher','Dips']},
+ {id:'bi',label:'Biceps',re:/^(?!.*\bleg\b).*(bicep|\bcurl(ing)?\b)/,
+  m:['M Torture Bicep Curl','Panatta One Curling Machine','NewTech Arm Curl'],
+  f:['DB Hammer Curl','DB Curl','Bayesian Cable Curl (per arm)','EZ Bar Curl','Preacher Curl (DB or EZ)']},
+ {id:'squat',label:'Squat / leg press',re:/squat|leg press|hack/,
+  m:['Panatta Super Pendulum Squat','Hammer Strength Linear Leg Press','Hammer Insignia Arc Leg Press','NewTech Leg Press'],
+  f:['Goblet Squat','Barbell Back Squat','Bulgarian Split Squat','Smith Machine Squat']},
+ {id:'legcurl',label:'Leg curl',re:/leg curl|leg curling|hamstring curl/,
+  m:['NewTech Leg Curl (seated)','NewTech ADVANCE-PRO Leg Curl','Panatta Fit Evo Leg Curling','Hammer Strength Insignia Seated Leg Curl'],
+  f:['DB Romanian Deadlift','Stability Ball Leg Curl','Single-Leg Cable Leg Curl']},
+ {id:'legext',label:'Leg extension',re:/leg extension/,
+  m:['Panatta Leg Extension','Panatta Fit Evo Leg Extension'],
+  f:['Goblet Squat (heels elevated)','Bulgarian Split Squat','Sissy Squat']},
+ {id:'glute',label:'Glutes / hinge',re:/hip thrust|glute|kickback|pull-?through|hyper ?ext|deadlift|rdl/,
+  m:['Panatta Hip Thrust','Panatta Glute Blaster (kickback, per leg)','Watson Hyper Extension (glute bias)'],
+  f:['Barbell Hip Thrust','Cable Pull-Through (rope)','Cable Glute Kickback (per leg)','DB Romanian Deadlift']},
+ {id:'abd',label:'Hip abduction',re:/abduct/,
+  m:['NewTech Hip Abduction'],
+  f:['Cable Hip Abduction (per leg)','Banded Seated Abduction']},
+ {id:'add',label:'Hip adduction',re:/adduct/,
+  m:['NewTech Hip Adduction'],
+  f:['Cable Hip Adduction (per leg)','Copenhagen Plank']},
+ {id:'calf',label:'Calves',re:/calf|calve/,
+  m:['Hammer Strength Seated Calf Raise','Hammer Select Standing Calf','NewTech Squat & Calf Raise'],
+  f:['DB Single-Leg Calf Raise','Leg Press Calf Raise','Smith Machine Calf Raise']},
+ {id:'abs',label:'Abs',re:/\bab\b|crunch|\babs\b|knee raise|leg raise|sit-?up/,
+  m:['Panatta Fit Evo Ab Crunch'],
+  f:['Cable Crunch','Hanging Knee Raise','Decline Sit-Up']}
+];
+const FREE_RE=/^(db|dumbbell|cable|barbell|smith|bayesian|ez|push-?up|pull-?up|chin-?up|dips?|goblet|bulgarian|sissy|nordic|banded|copenhagen|hanging|decline sit|stability|lean-away|single-arm cable|single-leg cable|straight-arm|overhead cable|preacher|leg press calf|seated db|standing barbell|chest-supported db|one-arm db)/i;
+function isFree(name){return FREE_RE.test(String(name||'').trim())}
+function baseName(s){return normName(String(s||'').replace(/\([^)]*\)/g,' '))}
+function swapGroups(name){
+  const n=baseName(name);
+  return SWAPS.filter(g=>g.re.test(n));
+}
+/* options for the swap picker: catalog entries for each matching group, plus anything
+   from history that classifies the same way, minus the exercise being replaced */
+function swapOptions(name,histNames){
+  const groups=swapGroups(name),self=baseName(name),seen=new Set([self]);
+  const out=[];
+  const add=(n,kind,grp)=>{const k=baseName(n);if(!k||seen.has(k))return;seen.add(k);out.push({name:n,kind:kind,group:grp})};
+  for(const g of groups){g.m.forEach(n=>add(n,'m',g.label));g.f.forEach(n=>add(n,'f',g.label))}
+  for(const hn of (histNames||[])){
+    const hg=swapGroups(hn);
+    const shared=hg.find(g=>groups.includes(g));
+    if(shared)add(hn,isFree(hn)?'f':'m',shared.label);
+  }
+  return{groups:groups.map(g=>g.label),options:out};
+}
+function catalogNames(){const a=[];for(const g of SWAPS)a.push(...g.m,...g.f);return [...new Set(a)]}
 //</pure>
 /* ============ state ============ */
 const LS={active:'plt_active_v1',hist:'plt_history_v1',prefs:'plt_prefs_v1',tpl:'plt_templates_v1'};
 let W=null;        // active workout
 let HIST=[];       // finished workouts, newest first
-let PREFS={bar:45};
+let PREFS={bar:45,units:{}};
 let TPL=[];        // saved workout templates
 let TIMER=null;    // {ends,total,label}
 let tickInt=null;
@@ -377,21 +486,39 @@ function loadAll(){
   try{const a=JSON.parse(localStorage.getItem(LS.active)||'null');
     if(a){W=a.w||null;if(a.timer&&a.timer.ends>Date.now())TIMER=a.timer}}catch(e){}
   try{PREFS=Object.assign({bar:45},JSON.parse(localStorage.getItem(LS.prefs)||'{}'))}catch(e){}
+  if(!PREFS.units||typeof PREFS.units!=='object')PREFS.units={};
   try{TPL=JSON.parse(localStorage.getItem(LS.tpl)||'[]')||[]}catch(e){TPL=[]}
 }
 function saveTpl(){try{localStorage.setItem(LS.tpl,JSON.stringify(TPL))}catch(e){}}
+/* remembered unit for a machine: explicit toggle wins, then last logged unit, else lb */
+function unitFor(name){
+  const k=normName(name);
+  if(PREFS.units&&PREFS.units[k])return PREFS.units[k];
+  for(const h of HIST){const m=(h.exercises||[]).find(e=>normName(e.name)===k);if(m)return normUnit(m.u)}
+  return 'lb';
+}
+function rememberUnit(name,u){PREFS.units[normName(name)]=normUnit(u);savePrefs()}
+/* history entries without a unit were logged in lb */
 function prevFor(name){
   const key=normName(name);
   for(const h of HIST){
     const match=(h.exercises||[]).find(e=>normName(e.name)===key);
-    if(match){
+    if(match&&match.sets&&match.sets.length){
       const done=match.sets.filter(s=>s.done);
-      return (done.length?done:match.sets).map(s=>({w:s.w,r:s.r}));
+      const u=normUnit(match.u);
+      return (done.length?done:match.sets).map(s=>({w:s.w,r:s.r,u:u}));
     }
   }
   return null;
 }
+function prevIn(p,u){return convW(p.w,p.u,u)}
 function buildPrev(){if(W)for(const ex of W.exercises)ex.prev=prevFor(ex.name)}
+function exU(ex){return normUnit(ex&&ex.u)}
+function histNames(){
+  const seen=new Map();
+  for(const h of HIST)for(const e of (h.exercises||[])){const k=normName(e.name);if(!seen.has(k))seen.set(k,e.name)}
+  return [...seen.values()];
+}
 
 /* ============ DOM helpers ============ */
 function $(q){return document.querySelector(q)}
@@ -406,7 +533,7 @@ function renderHeader(){
   if(!W){t.textContent='Progressive';sub.textContent='No active workout';fin.hidden=true;return}
   t.textContent=W.name;
   let total=0,done=0,vol=0;
-  for(const ex of W.exercises)for(const s of ex.sets){total++;if(s.done){done++;vol+=(Number(s.w)||0)*(Number(s.r)||0)}}
+  for(const ex of W.exercises)for(const s of ex.sets){total++;if(s.done){done++;vol+=toLb(s.w,ex.u)*(Number(s.r)||0)}}
   sub.textContent=fmtDate(W.startedAt)+' · '+done+'/'+total+' sets · '+fmtVol(vol)+' lb';
   fin.hidden=false;
 }
@@ -429,7 +556,8 @@ function exCard(ex){
   const head=el('div','ex-head');
   const nm=el('div','ex-name');nm.textContent=ex.name;
   const tools=el('div','ex-tools');
-  const bPl=el('button','chip');bPl.textContent='plates';
+  const u=exU(ex);
+  const bPl=el('button','chip');bPl.textContent='plates';bPl.hidden=u==='kg';
   bPl.onclick=()=>openPlates(currentWeight(ex));
   const bRest=el('button','chip');bRest.textContent='⏱ '+fmtTime(ex.rest||120);
   bRest.onclick=()=>startRest(ex.rest,ex.name);
@@ -440,9 +568,27 @@ function exCard(ex){
   tools.append(bPl,bRest,bDel);
   head.append(nm,tools);
   card.appendChild(head);
+  if(ex.subFor){
+    const sw=el('div','ex-swapped');sw.textContent='swapped in for '+ex.subFor;
+    card.appendChild(sw);
+  }
+  const sub=el('div','ex-sub');
+  const bSw=el('button','chip');bSw.textContent='⇄ Swap machine';
+  bSw.onclick=()=>openSwap(ex);
+  const bU=el('button','chip'+(u==='kg'?' unit-kg':''));bU.textContent=u==='kg'?'kg → lb':'lb → kg';
+  bU.title='Switch this machine between pounds and kilograms';
+  bU.onclick=()=>{
+    const to=u==='kg'?'lb':'kg';
+    ex.sets.forEach(s=>{s.w=convW(s.w,u,to)});
+    ex.u=to;rememberUnit(ex.name,to);
+    touch();renderWorkout();
+    toast(ex.name+' now in '+to+' (remembered for next time)');
+  };
+  sub.append(bSw,bU);
+  card.appendChild(sub);
   if(ex.prev&&ex.prev.length){
     const last=el('div','ex-last');
-    last.textContent='Last time: '+ex.prev.map(p=>fmtW(p.w)+'×'+p.r).join(' · ');
+    last.textContent='Last time: '+ex.prev.map(p=>fmtW(prevIn(p,u))+'×'+p.r).join(' · ')+' '+u;
     card.appendChild(last);
   }
   const wrap=el('div','sets');
@@ -464,10 +610,11 @@ function setRow(ex,s,i){
   top.appendChild(num);
   const prev=ex.prev&&ex.prev[i];
   if(prev){
+    const pw=prevIn(prev,exU(ex));
     const chip=el('button','prev-chip');
-    chip.textContent='↺ '+fmtW(prev.w)+' × '+prev.r;
+    chip.textContent='↺ '+fmtW(pw)+' × '+prev.r;
     chip.title='Prefill from last session';
-    chip.onclick=()=>{s.w=prev.w;s.r=prev.r;touch();
+    chip.onclick=()=>{s.w=pw;s.r=prev.r;touch();
       row.querySelector('input.w').value=fmtW(s.w);
       row.querySelector('input.r').value=s.r;};
     top.appendChild(chip);
@@ -497,7 +644,7 @@ function setRow(ex,s,i){
   const stepW=(lbl,d)=>{const b=el('button','step');b.textContent=lbl;
     b.onclick=()=>{s.w=Math.max(0,roundQ((Number(s.w)||0)+d));wIn.value=fmtW(s.w);touch()};return b};
   wc.append(stepW('−5',-5),stepW('−2.5',-2.5),wIn,stepW('+2.5',2.5),stepW('+5',5));
-  const wu=el('span','unit');wu.textContent='lb';
+  const wu=el('span','unit');wu.textContent=exU(ex);
   const rc=el('div','rcluster');
   const rIn=document.createElement('input');
   rIn.type='number';rIn.min='0';rIn.step='1';rIn.inputMode='numeric';
@@ -545,14 +692,22 @@ function toast(msg,actLabel,actFn){
 /* ============ add exercise ============ */
 function openAddExercise(){
   const md=openModal('<h3>Add exercise</h3>'+
-    '<div class="mcol"><label class="mlab">Name</label><input id="aeName" type="text" placeholder="e.g. Incline Dumbbell Press"></div>'+
+    '<div class="mcol"><label class="mlab">Name</label><input id="aeName" type="text" list="aeList" autocomplete="off" placeholder="e.g. Incline Dumbbell Press">'+
+    '<datalist id="aeList">'+[...new Set(histNames().concat(catalogNames()))].map(n=>'<option value="'+esc(n)+'">').join('')+'</datalist></div>'+
+    '<div class="mcol"><label class="mlab">Units</label><div class="seg" id="aeUnit"><button data-u="lb" class="on">lb</button><button data-u="kg">kg</button></div></div>'+
     '<div class="mgrid">'+
     '<div><label class="mlab">Sets</label><input id="aeSets" type="number" min="1" value="3" inputmode="numeric"></div>'+
     '<div><label class="mlab">Reps</label><input id="aeReps" type="number" min="0" value="8" inputmode="numeric"></div>'+
-    '<div><label class="mlab">Weight (lb)</label><input id="aeW" type="number" min="0" step="0.25" value="0" inputmode="decimal"></div>'+
+    '<div><label class="mlab" id="aeWLab">Weight (lb)</label><input id="aeW" type="number" min="0" step="0.25" value="0" inputmode="decimal"></div>'+
     '<div><label class="mlab">Rest (sec)</label><input id="aeRest" type="number" min="0" value="120" inputmode="numeric"></div>'+
     '</div>'+
     '<div class="mrow end"><button class="btn-ghost" id="aeNo">Cancel</button><button class="btn-primary" id="aeYes">Add</button></div>');
+  let unit='lb';
+  const setUnit=u=>{unit=normUnit(u);
+    md.querySelectorAll('#aeUnit button').forEach(b=>b.classList.toggle('on',b.dataset.u===unit));
+    md.querySelector('#aeWLab').textContent='Weight ('+unit+')'};
+  md.querySelectorAll('#aeUnit button').forEach(b=>b.onclick=()=>setUnit(b.dataset.u));
+  md.querySelector('#aeName').oninput=e=>setUnit(unitFor(e.target.value));
   md.querySelector('#aeNo').onclick=closeModal;
   md.querySelector('#aeYes').onclick=()=>{
     const name=md.querySelector('#aeName').value.trim();
@@ -561,13 +716,68 @@ function openAddExercise(){
     const r=Math.max(0,Math.round(numOr(md.querySelector('#aeReps').value,8)));
     const wt=Math.max(0,roundQ(numOr(md.querySelector('#aeW').value,0)));
     const rest=Math.max(0,Math.round(numOr(md.querySelector('#aeRest').value,120)));
-    const ex={id:uid(),name:name,rest:rest,sets:[],prev:null};
+    const ex={id:uid(),name:name,rest:rest,u:unit,sets:[],prev:null};
+    if(unit!==unitFor(name))rememberUnit(name,unit);
     for(let i=0;i<n;i++)ex.sets.push({w:wt,r:r,done:false});
     ex.prev=prevFor(name);
     W.exercises.push(ex);
     touch();renderWorkout();closeModal();
   };
   setTimeout(()=>md.querySelector('#aeName').focus(),60);
+}
+/* ============ swap machine ============ */
+function openSwap(ex){
+  const res=swapOptions(ex.name,histNames());
+  const md=openModal('<h3>Swap “'+esc(ex.name)+'”</h3>'+
+    '<p class="note" style="margin-top:2px">'+(res.groups.length?'Comparable options for: '+esc(res.groups.join(', ')):'No match in the gym list. Type a replacement below.')+'</p>'+
+    '<div class="mcol"><input id="swName" type="text" placeholder="Or type any exercise…"></div>'+
+    '<div class="sw-list" id="swList"></div>'+
+    '<div class="mrow end"><button class="btn-ghost" id="swNo">Cancel</button><button class="btn-primary" id="swYes">Use typed name</button></div>');
+  const list=md.querySelector('#swList');
+  const section=(title,items)=>{
+    if(!items.length)return;
+    const h=el('div','sw-h');h.textContent=title;list.appendChild(h);
+    items.forEach(o=>{
+      const b=el('button','sw-opt');
+      const p=prevFor(o.name);
+      const pu=unitFor(o.name);
+      b.innerHTML='<span>'+esc(o.name)+(p?'<br><span class="sw-last">last: '+p.map(x=>fmtW(prevIn(x,pu))+'×'+x.r).join(' · ')+' '+pu+'</span>':'')+'</span>'+
+        '<span class="sw-tag">'+esc(o.group)+'</span>';
+      b.onclick=()=>{closeModal();applySwap(ex,o.name)};
+      list.appendChild(b);
+    });
+  };
+  section('Machines',res.options.filter(o=>o.kind==='m'));
+  section('Free weight / cable',res.options.filter(o=>o.kind==='f'));
+  md.querySelector('#swNo').onclick=closeModal;
+  md.querySelector('#swYes').onclick=()=>{
+    const n=md.querySelector('#swName').value.trim();
+    if(!n){toast('Pick one or type a name');return}
+    closeModal();applySwap(ex,n);
+  };
+}
+/* Replace an exercise. Sets already checked off stay with the original machine;
+   the remaining sets move to the substitute, prefilled from its own last session. */
+function applySwap(ex,newName){
+  const orig=ex.subFor||ex.name;
+  const doneSets=ex.sets.filter(s=>s.done),todo=ex.sets.filter(s=>!s.done);
+  const u=unitFor(newName),prev=prevFor(newName);
+  const nSets=Math.max(1,todo.length||ex.sets.length);
+  const sets=[];
+  for(let i=0;i<nSets;i++){
+    const src=todo[i]||todo[todo.length-1]||ex.sets[ex.sets.length-1]||{w:0,r:8};
+    const p=prev&&(prev[i]||prev[prev.length-1]);
+    // no history on the substitute: carry the load only machine→machine; a pec-deck stack number means nothing on dumbbells
+    const carry=isFree(newName)===isFree(ex.name);
+    sets.push(p?{w:prevIn(p,u),r:p.r,done:false}:{w:carry?convW(src.w,exU(ex),u):0,r:src.r,done:false});
+  }
+  const sub={id:uid(),name:newName,rest:ex.rest,u:u,subFor:orig,sets:sets,prev:prev};
+  const snapshot=W.exercises.slice(),exSets=ex.sets.slice();
+  const idx=W.exercises.indexOf(ex);
+  if(doneSets.length){ex.sets=doneSets;W.exercises.splice(idx+1,0,sub)}
+  else W.exercises.splice(idx,1,sub);
+  touch();renderWorkout();
+  toast('Swapped to '+newName,'Undo',()=>{W.exercises=snapshot;ex.sets=exSets;touch();renderWorkout()});
 }
 /* ============ rest timer ============ */
 function startRest(sec,label){
@@ -647,10 +857,14 @@ function openPlates(weight){
 /* ============ workout lifecycle ============ */
 function adoptWorkout(w){
   W={name:w.name||'Workout',startedAt:Date.now(),
-    exercises:(w.exercises||[]).map(e=>({
+    exercises:(w.exercises||[]).map(e=>{
+      // explicit unit: numbers are already in it. No unit: numbers are lb, shown in the machine's remembered unit.
+      const u=e.u?normUnit(e.u):unitFor(e.name),from=e.u?u:'lb';
+      return{
       id:uid(),name:e.name,rest:Math.max(0,Math.round(numOr(e.rest,120))),
-      sets:(e.sets||[]).map(s=>({w:roundQ(numOr(s.w!=null?s.w:s.weight,0)),r:Math.max(0,Math.round(numOr(s.r!=null?s.r:s.reps,0))),done:false})),
-      prev:null}))};
+      u:u,subFor:e.subFor||undefined,
+      sets:(e.sets||[]).map(s=>({w:convW(numOr(s.w!=null?s.w:s.weight,0),from,u),r:Math.max(0,Math.round(numOr(s.r!=null?s.r:s.reps,0))),done:false})),
+      prev:null}})};
   buildPrev();saveActive();renderWorkout();setTab('Workout');
   toast('Loaded: '+W.name);
 }
@@ -662,11 +876,11 @@ function loadWorkoutSafe(w){
 function finishWorkout(){
   if(!W)return;
   let done=0,total=0,vol=0;
-  W.exercises.forEach(ex=>ex.sets.forEach(s=>{total++;if(s.done){done++;vol+=(Number(s.w)||0)*(Number(s.r)||0)}}));
+  W.exercises.forEach(ex=>ex.sets.forEach(s=>{total++;if(s.done){done++;vol+=toLb(s.w,ex.u)*(Number(s.r)||0)}}));
   confirmBox('Finish "'+W.name+'" — '+done+'/'+total+' sets, '+fmtVol(vol)+' lb total?',()=>{
     HIST.unshift({id:uid(),name:W.name,startedAt:W.startedAt,finishedAt:Date.now(),
-      exercises:W.exercises.map(ex=>({name:ex.name,rest:ex.rest,
-        sets:ex.sets.map(s=>({w:s.w,r:s.r,done:!!s.done}))}))});
+      exercises:W.exercises.map(ex=>{const o={name:ex.name,rest:ex.rest,u:exU(ex),
+        sets:ex.sets.map(s=>({w:s.w,r:s.r,done:!!s.done}))};if(ex.subFor)o.subFor=ex.subFor;return o})});
     saveHist();
     W=null;TIMER=null;saveActive();
     renderWorkout();renderRest();renderHistory();setTab('History');
@@ -683,7 +897,7 @@ function renderHistory(){
   HIST.forEach(h=>{
     const c=el('article','hist');
     let vol=0,dn=0,tot=0;
-    (h.exercises||[]).forEach(e=>e.sets.forEach(s=>{tot++;if(s.done){dn++;vol+=(Number(s.w)||0)*(Number(s.r)||0)}}));
+    (h.exercises||[]).forEach(e=>e.sets.forEach(s=>{tot++;if(s.done){dn++;vol+=toLb(s.w,e.u)*(Number(s.r)||0)}}));
     const head=el('button','hist-head');
     head.innerHTML='<div><div class="hist-name">'+esc(h.name)+'</div>'+
       '<div class="hist-sub">'+fmtDate(h.finishedAt)+' · '+dn+'/'+tot+' sets · '+fmtVol(vol)+' lb</div></div>'+
@@ -691,8 +905,8 @@ function renderHistory(){
     const body=el('div','hist-body');body.hidden=true;
     let bh='';
     (h.exercises||[]).forEach(e=>{
-      bh+='<div class="hist-ex"><span>'+esc(e.name)+'</span><span class="hist-sets">'+
-        e.sets.map(s=>fmtW(s.w)+'×'+s.r+(s.done?'':'°')).join('&ensp;')+'</span></div>';
+      bh+='<div class="hist-ex"><span>'+esc(e.name)+(e.subFor?' <span class="dim">(for '+esc(e.subFor)+')</span>':'')+'</span><span class="hist-sets">'+
+        e.sets.map(s=>fmtW(s.w)+'×'+s.r+(s.done?'':'°')).join('&ensp;')+(normUnit(e.u)==='kg'?' kg':'')+'</span></div>';
     });
     bh+='<div class="hist-note">° = set not completed</div>';
     bh+='<div class="mrow end"><button class="btn-text-red" data-a="del">Delete</button>'+
@@ -705,7 +919,7 @@ function renderHistory(){
     },'Delete');
     body.querySelector('[data-a=rep]').onclick=()=>loadWorkoutSafe({
       name:h.name,
-      exercises:h.exercises.map(e=>({name:e.name,rest:e.rest,sets:e.sets.map(s=>({w:s.w,r:s.r}))}))
+      exercises:h.exercises.map(e=>({name:e.name,rest:e.rest,u:normUnit(e.u),sets:e.sets.map(s=>({w:s.w,r:s.r}))}))
     });
     c.append(head,body);
     list.appendChild(c);
@@ -722,7 +936,7 @@ function renderProgress(){
     const doneSets=e.sets.filter(s=>s.done);
     const sets=doneSets.length?doneSets:e.sets;
     let best=null;
-    for(const s of sets){const v=e1rm(s.w,s.r);if(v>0&&(!best||v>best.v))best={v:v,w:s.w,r:s.r}}
+    for(const s of sets){const wl=toLb(s.w,e.u),v=e1rm(wl,s.r);if(v>0&&(!best||v>best.v))best={v:v,w:wl,r:s.r}}
     if(best)map.get(k).sessions.push({t:h.finishedAt,v:best.v,w:best.w,r:best.r});
   }
   const keys=[...map.keys()].filter(k=>map.get(k).sessions.length);
@@ -735,7 +949,7 @@ function renderProgress(){
   const ss=map.get(k).sessions.slice(0,12);
   const pts=ss.slice().reverse().map(s=>s.v);
   let h='<div class="spark">'+sparkline(pts)+'</div>';
-  ss.forEach(s=>{h+='<div class="prog-row"><span>'+fmtDate(s.t)+'</span><span>'+fmtW(s.w)+' × '+s.r+'</span><span class="dim">e1RM '+Math.round(s.v)+'</span></div>'});
+  ss.forEach(s=>{h+='<div class="prog-row"><span>'+fmtDate(s.t)+'</span><span>'+fmtW(s.w)+' lb × '+s.r+'</span><span class="dim">e1RM '+Math.round(s.v)+'</span></div>'});
   body.innerHTML=h;
 }
 function sparkline(vals){
@@ -801,6 +1015,7 @@ function restoreBackup(b){
   }
   saveTpl();
   if(b.prefs&&typeof b.prefs.bar==='number'){PREFS.bar=b.prefs.bar;savePrefs()}
+  if(b.prefs&&b.prefs.units&&typeof b.prefs.units==='object'){PREFS.units=Object.assign({},b.prefs.units,PREFS.units);savePrefs()}
   if(!W&&b.active&&Array.isArray(b.active.exercises)&&b.active.exercises.length){
     W=b.active;saveActive();
   }
@@ -842,7 +1057,7 @@ function openSaveTemplate(){
     const name=inp.value.trim();
     if(!name){toast('Give it a name');return}
     const t={id:uid(),name:name,savedAt:Date.now(),
-      exercises:W.exercises.map(ex=>({name:ex.name,rest:ex.rest,sets:ex.sets.map(s=>({w:s.w,r:s.r}))}))};
+      exercises:W.exercises.map(ex=>({name:ex.name,rest:ex.rest,u:exU(ex),sets:ex.sets.map(s=>({w:s.w,r:s.r}))}))};
     const i=TPL.findIndex(x=>normName(x.name)===normName(name));
     if(i>-1)TPL[i]=t;else TPL.push(t);
     saveTpl();renderTemplates();closeModal();toast('Template saved: '+name);
